@@ -1,0 +1,1777 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini Lab · Panel MPU6050</title>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --surface-2: #222222;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255, 255, 255, 0.10);
+    /* Identidad de los ejes: la misma en gráficos, flechas 3D y tablas */
+    --x: #338ced;
+    --y: #e76624;
+    --z: #00a888;
+    --temp: #d28e05;
+    --peak: #9887ef;
+    /* Estados (siempre con ícono o texto) */
+    --good: #0aac23;
+    --warning: #fbb315;
+    --critical: #dc3c3d;
+    --btn: #1b64be;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  /* Todo entra en la pantalla: sin barra de desplazamiento */
+  body { background: var(--page); color: var(--ink); height: 100dvh; overflow: hidden;
+    display: flex; flex-direction: column; }
+
+  header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+    padding: 8px 14px; border-bottom: 1px solid var(--border); }
+  header h1 { font-size: 16px; font-weight: 650; margin: 0 6px 0 0; letter-spacing: .2px; white-space: nowrap; }
+  header h1 span { color: var(--ink-2); font-weight: 500; }
+  .status { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2);
+    padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
+  .status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--axis); }
+  .status[data-state="serial"] .dot { background: var(--good); }
+  .status[data-state="demo"] .dot { background: var(--peak); }
+  .status[data-state="error"] .dot { background: var(--critical); }
+  .chip { font-size: 12px; color: var(--ink-2); padding: 3px 8px; border-radius: 6px; background: var(--surface-2); white-space: nowrap; }
+  .spacer { flex: 1; }
+  button, select {
+    font: inherit; font-size: 13px; color: var(--ink); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; cursor: pointer; white-space: nowrap;
+  }
+  button:hover:not(:disabled), select:hover { background: #2c2c2c; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--btn); border-color: transparent; color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #2370cd; }
+  button.rec[aria-pressed="true"] { background: #4a1717; border-color: var(--critical); }
+  button.sm, select.sm { padding: 3px 8px; font-size: 12px; border-radius: 6px; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--x); outline-offset: 2px; }
+
+  /* ---- Tablero: 10 columnas x 3 filas que ocupan el alto disponible ---- */
+  .dash { flex: 1; min-height: 0; display: grid; gap: 10px; padding: 10px 12px 12px;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .85fr); }
+  .c-3d  { grid-area: 1 / 1 / 3 / 5; }
+  .c-hor { grid-area: 1 / 5 / 2 / 7; }
+  .c-bub { grid-area: 1 / 7 / 2 / 9; }
+  .c-cmp { grid-area: 1 / 9 / 2 / 11; }
+  .c-tmp { grid-area: 2 / 5 / 3 / 7; }
+  .c-g   { grid-area: 2 / 7 / 3 / 9; }
+  .c-val { grid-area: 2 / 9 / 3 / 11; }
+  .c-acc { grid-area: 3 / 1 / 4 / 6; }
+  .c-gyr { grid-area: 3 / 6 / 4 / 11; }
+  /* Pantallas muy chicas: ahí sí se permite desplazar */
+  @media (max-width: 900px), (max-height: 520px) {
+    body { height: auto; overflow: auto; }
+    .dash { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: 250px; }
+    .dash > .card { grid-area: auto; }
+    .c-3d, .c-acc, .c-gyr { grid-column: 1 / -1 !important; }
+    .c-3d { grid-row: span 2 !important; }
+  }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 10px 10px; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+    overflow: hidden; position: relative; }
+  .card h2 { flex: none; font-size: 12px; font-weight: 600; margin: 0 0 4px; color: var(--ink-2);
+    text-transform: uppercase; letter-spacing: .6px; display: flex; align-items: center; gap: 8px; min-height: 22px; }
+  .card h2 .right { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500;
+    display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  canvas.fill { flex: 1 1 0; min-height: 0; width: 100%; display: block; }
+  canvas.hover { cursor: crosshair; }
+
+  .plane-wrap { position: relative; flex: 1 1 0; min-height: 0; border-radius: 8px; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 35%, #1f2a38 0%, #121212 70%); }
+  .plane-wrap > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .hud { position: absolute; pointer-events: none; font-variant-numeric: tabular-nums; }
+  .hud-bl { left: 12px; bottom: 10px; display: flex; gap: 18px; }
+  .hud-bl div { display: flex; flex-direction: column; }
+  .hud-bl small { font-size: 11px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .5px; }
+  .hud-bl b { font-size: 22px; font-weight: 600; }
+  .hud-tl { left: 12px; top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 12px; }
+  .hud-tr { right: 12px; top: 10px; font-size: 12px; color: var(--ink-2); display: flex; gap: 10px; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px; border-radius: 999px;
+    background: rgba(0, 0, 0, .45); border: 1px solid var(--border); color: var(--ink-2); }
+  .lamps { display: inline-flex; gap: 3px; }
+  .lamps i { width: 8px; height: 8px; border-radius: 50%; background: #3a3a3a; }
+  .gear[data-state="down"] .lamps i { background: var(--good); box-shadow: 0 0 6px var(--good); }
+  .gear[data-state="down"] { color: #7fdc8a; }
+  .gear[data-state="transit"] .lamps i { background: var(--warning); animation: blink .5s steps(2) infinite; }
+  .gear[data-state="transit"] { color: var(--warning); }
+  @keyframes blink { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .gear[data-state="transit"] .lamps i { animation: none; } }
+  .bl { width: 9px; height: 9px; border-radius: 50%; background: #3a3a3a; display: inline-block; }
+  .bl.l.on { background: #ff4d4d; box-shadow: 0 0 8px #ff4d4d; }
+  .bl.r.on { background: #34e05a; box-shadow: 0 0 8px #34e05a; }
+
+  .fallback { position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+    padding: 20px; color: var(--ink-2); font-size: 14px; }
+  .crash { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+  .crash div { text-align: center; background: rgba(40, 8, 8, .78); border: 1px solid var(--critical);
+    border-radius: 12px; padding: 14px 20px; max-width: 80%; }
+  .crash b { display: block; font-size: 26px; margin-bottom: 4px; }
+  .crash span { color: #f0c8c8; font-size: 14px; }
+  .wizard { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .55); }
+  .wbox { background: #1f1f1f; border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px;
+    width: min(420px, 90%); box-shadow: 0 10px 40px rgba(0, 0, 0, .6); }
+  .wbox h3 { margin: 0 0 8px; font-size: 15px; }
+  .wbox p { margin: 0 0 14px; font-size: 14px; line-height: 1.45; color: #d6d6d6; }
+  .wbtns { display: flex; justify-content: flex-end; gap: 8px; }
+
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .sw.x { background: var(--x); } .sw.y { background: var(--y); } .sw.z { background: var(--z); }
+  .readout { flex: none; display: flex; gap: 6px 14px; justify-content: center; align-items: center;
+    font-variant-numeric: tabular-nums; font-size: 13px; color: var(--ink-2); margin-top: 4px; flex-wrap: wrap; min-height: 26px; }
+  .readout b { color: var(--ink); font-weight: 600; font-size: 15px; }
+  .badge { font-size: 12px; padding: 3px 8px; border-radius: 999px; border: 1px solid; display: inline-flex; gap: 5px; align-items: center; }
+  .badge.good { color: #53c556; border-color: var(--good); background: rgba(10, 172, 35, .12); }
+  .badge.warning { color: var(--warning); border-color: var(--warning); background: rgba(251, 179, 21, .10); }
+  .badge.critical { color: #ff8a8a; border-color: var(--critical); background: rgba(220, 60, 61, .14); }
+  .badge.muted { color: var(--ink-2); border-color: var(--border); }
+
+  table.vals { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  table.vals th { font-weight: 500; color: var(--ink-2); padding: 3px 2px; text-align: right; }
+  table.vals th:first-child { text-align: left; }
+  table.vals td { text-align: right; padding: 4px 2px; }
+  table.vals tbody tr { border-top: 1px solid var(--grid); }
+  .vals-extra { margin-top: auto; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 13px;
+    font-variant-numeric: tabular-nums; padding-top: 6px; }
+  .vals-extra span { color: var(--ink-2); }
+  .vals-extra b { text-align: right; font-weight: 600; }
+
+  .tip { position: fixed; z-index: 20; pointer-events: none; background: #262626; border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; font-variant-numeric: tabular-nums;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .45); min-width: 120px; }
+  .tip .row { display: flex; justify-content: space-between; gap: 14px; }
+  .tip .t { color: var(--ink-2); margin-bottom: 4px; }
+
+  #console-pop { inset: auto 14px 14px auto; margin: 0; width: min(580px, 94vw); height: min(440px, 75vh);
+    background: #161616; color: var(--ink); border: 1px solid var(--border); border-radius: 12px; padding: 10px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .6); }
+  #console-pop:popover-open { display: flex; flex-direction: column; }
+  .pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 13px; }
+  .console { flex: 1; min-height: 0; overflow: auto; background: #0f0f0f; border-radius: 8px;
+    padding: 8px 10px; font: 12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; color: #cfcfcf; white-space: pre-wrap; }
+  .console .err { color: #ff8a8a; }
+  .console .info { color: #7fb8f5; }
+  .send { display: flex; gap: 8px; margin-top: 8px; }
+  .send input { flex: 1; font: inherit; font-size: 13px; background: #0f0f0f; color: var(--ink);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+
+  .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30;
+    max-width: min(640px, 92vw); background: #2a1c1c; border: 1px solid var(--critical); color: var(--ink);
+    padding: 10px 14px; border-radius: 10px; font-size: 14px; box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
+  .toast.info { background: #1a2330; border-color: var(--x); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mini Lab <span>· Panel MPU6050</span></h1>
+  <div class="status" id="status" data-state="off" role="status" aria-live="polite">
+    <span class="dot" aria-hidden="true"></span><span id="status-text">Desconectado</span>
+  </div>
+  <div class="spacer"></div>
+  <button class="primary" id="btn-connect">Conectar</button>
+  <button id="btn-disconnect" disabled>Desconectar</button>
+  <button id="btn-demo">Modo demo</button>
+  <button id="btn-zero" title="Toma la posición actual como horizontal y rumbo 0°">Poner en cero</button>
+  <button id="btn-pause" aria-pressed="false">Pausar gráficos</button>
+  <button class="rec" id="btn-rec" aria-pressed="false">● Grabar CSV</button>
+  <button id="btn-console" popovertarget="console-pop">Consola</button>
+</header>
+
+<main class="dash">
+  <section class="card c-3d" aria-labelledby="h-3d">
+    <h2 id="h-3d">Avión 3D
+      <span class="right">
+        <button class="sm" id="btn-gear">Bajar tren</button>
+        <select class="sm" id="sel-mount" title="Qué eje del sensor apunta a la nariz del avión" aria-label="Montaje del sensor">
+          <option value="+X">Nariz = X+</option>
+          <option value="-X">Nariz = X−</option>
+          <option value="+Y">Nariz = Y+</option>
+          <option value="-Y">Nariz = Y−</option>
+          <option value="cal" id="opt-cal" hidden>Calibrado</option>
+        </select>
+        <button class="sm" id="btn-cal">Calibrar ejes</button>
+        <button class="sm" id="btn-sound" aria-pressed="true" title="Sonidos del tren y de la explosión">🔊</button>
+        <label title="Muestra hacia dónde apuntan los ejes del sensor"><input type="checkbox" id="chk-axes" checked> Ejes</label>
+      </span>
+    </h2>
+    <div class="plane-wrap" id="plane-wrap">
+      <canvas id="plane" aria-label="Modelo 3D de un avión que copia la orientación del sensor"></canvas>
+      <div class="fallback" id="plane-fallback" hidden>No se pudo cargar three.js (la librería 3D).<br>Hace falta conexión a internet. El resto del panel funciona igual.</div>
+      <div class="hud hud-tl">
+        <span class="pill gear" id="gear-ind" data-state="up"><span class="lamps" aria-hidden="true"><i></i><i></i><i></i></span><span id="gear-text">Tren arriba</span></span>
+        <span class="pill">Balizas <i class="bl l" id="bl-l"></i><i class="bl r" id="bl-r"></i></span>
+      </div>
+      <div class="hud hud-tr" id="axes-legend"><span><i class="sw x"></i>X</span><span><i class="sw y"></i>Y</span><span><i class="sw z"></i>Z</span></div>
+      <div class="hud hud-bl">
+        <div><small>Pitch</small><b id="o-pitch">0.0°</b></div>
+        <div><small>Roll</small><b id="o-roll">0.0°</b></div>
+        <div><small>Rumbo</small><b id="o-yaw">000°</b></div>
+      </div>
+      <div class="crash" id="crash" hidden role="alert">
+        <div><b>💥 ¡Se estrelló!</b><span>Quedó en picada vertical. Poné el sensor horizontal para reconstruir el avión.</span></div>
+      </div>
+      <div class="wizard" id="wizard" hidden>
+        <div class="wbox" role="dialog" aria-labelledby="wz-title">
+          <h3 id="wz-title"></h3>
+          <p id="wz-text"></p>
+          <div class="wbtns"><button id="wz-cancel">Cancelar</button><button class="primary" id="wz-go">Medir</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card c-hor" aria-labelledby="h-hor">
+    <h2 id="h-hor">Horizonte artificial</h2>
+    <canvas class="fill" id="horizon" role="img" aria-label="Horizonte artificial"></canvas>
+  </section>
+
+  <section class="card c-bub" aria-labelledby="h-bub">
+    <h2 id="h-bub">Nivel de burbuja</h2>
+    <canvas class="fill" id="bubble" role="img" aria-label="Nivel de burbuja"></canvas>
+    <div class="readout"><span>Pitch <b id="b-pitch">0.0°</b></span><span>Roll <b id="b-roll">0.0°</b></span><span id="b-badges"></span></div>
+  </section>
+
+  <section class="card c-cmp" aria-labelledby="h-cmp">
+    <h2 id="h-cmp" title="Sale de integrar el giroscopio: se desvía de a poco. “Poner en cero” lo vuelve a 0°.">Rumbo</h2>
+    <canvas class="fill" id="compass" role="img" aria-label="Brújula de rumbo"></canvas>
+  </section>
+
+  <section class="card c-tmp" aria-labelledby="h-temp">
+    <h2 id="h-temp">Temperatura <span class="right" style="color:var(--ink-2)">del chip</span></h2>
+    <canvas class="fill" id="temp" role="img" aria-label="Temperatura"></canvas>
+    <canvas class="fill hover" id="temp-spark" style="flex-grow:.45" aria-label="Historial de temperatura"></canvas>
+    <div class="readout"><span>Mín <b id="t-min">—</b></span><span>Máx <b id="t-max">—</b></span></div>
+  </section>
+
+  <section class="card c-g" aria-labelledby="h-g">
+    <h2 id="h-g">Fuerza G <span class="right"><button class="sm" id="btn-peak">Reiniciar pico</button></span></h2>
+    <canvas class="fill" id="gmeter" role="img" aria-label="Medidor de fuerza G"></canvas>
+    <div class="readout" id="g-badges"></div>
+  </section>
+
+  <section class="card c-val" aria-labelledby="h-val">
+    <h2 id="h-val">Valores <span class="right" id="rate" style="color:var(--ink-2)">— Hz</span></h2>
+    <table class="vals">
+      <thead><tr><th></th><th><i class="sw x"></i>X</th><th><i class="sw y"></i>Y</th><th><i class="sw z"></i>Z</th></tr></thead>
+      <tbody>
+        <tr><th>g</th><td id="v-ax">—</td><td id="v-ay">—</td><td id="v-az">—</td></tr>
+        <tr><th>°/s</th><td id="v-gx">—</td><td id="v-gy">—</td><td id="v-gz">—</td></tr>
+      </tbody>
+    </table>
+    <div class="vals-extra">
+      <span>|a| total</span><b id="v-g">—</b>
+      <span>Temperatura</span><b id="v-t">—</b>
+      <span>Choques</span><b id="v-crash">0</b>
+    </div>
+  </section>
+
+  <section class="card c-acc" aria-labelledby="h-acc">
+    <h2 id="h-acc">Aceleración <span class="right" style="color:var(--ink-2)"><span><i class="sw x"></i>X</span><span><i class="sw y"></i>Y</span><span><i class="sw z"></i>Z</span>· g · últimos 10 s</span></h2>
+    <canvas class="fill hover" id="chart-acc" aria-label="Gráfico de aceleración en X, Y y Z"></canvas>
+  </section>
+
+  <section class="card c-gyr" aria-labelledby="h-gyr">
+    <h2 id="h-gyr">Giroscopio <span class="right" style="color:var(--ink-2)"><span><i class="sw x"></i>X</span><span><i class="sw y"></i>Y</span><span><i class="sw z"></i>Z</span>· °/s · últimos 10 s</span></h2>
+    <canvas class="fill hover" id="chart-gyr" aria-label="Gráfico de velocidad de giro en X, Y y Z"></canvas>
+  </section>
+</main>
+
+<div id="console-pop" popover>
+  <div class="pop-head"><b>Consola serie</b><button class="sm" popovertarget="console-pop" popovertargetaction="hide">Cerrar</button></div>
+  <div class="console" id="console" role="log"></div>
+  <form class="send" id="send-form">
+    <input id="send-input" placeholder="Enviar a la Pico (T = bajar o subir el tren)" autocomplete="off">
+    <button type="submit">Enviar</button>
+  </form>
+</div>
+
+<div class="tip" id="tip" hidden></div>
+<div class="toast" id="toast" role="alert" hidden></div>
+
+<script type="module">
+// ============================================================================
+// Utilidades
+// ============================================================================
+const $ = (s) => document.querySelector(s);
+const DEG = Math.PI / 180;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const C = {
+  ink: css('--ink'), ink2: css('--ink-2'), grid: css('--grid'), axis: css('--axis'),
+  surface: css('--surface'), x: css('--x'), y: css('--y'), z: css('--z'),
+  temp: css('--temp'), peak: css('--peak'), good: css('--good'), warning: css('--warning'), critical: css('--critical'),
+};
+const AXIS_COLORS = [C.x, C.y, C.z];
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fmt = (v, d = 2, sign = true) => (sign && v >= 0 ? '+' : '') + v.toFixed(d);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem('minilab.' + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('minilab.' + k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } },
+};
+
+let toastTimer;
+function toast(msg, kind = 'error') {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast' + (kind === 'info' ? ' info' : '');
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 7000);
+}
+
+// ============================================================================
+// Vectores, cuaterniones y filtro de Madgwick (IMU de 6 ejes)
+// Ejes del AVIÓN: X adelante (nariz), Y izquierda, Z arriba.
+// ============================================================================
+const mul3 = (M, v) => [
+  M[0][0] * v[0] + M[0][1] * v[1] + M[0][2] * v[2],
+  M[1][0] * v[0] + M[1][1] * v[1] + M[1][2] * v[2],
+  M[2][0] * v[0] + M[2][1] * v[1] + M[2][2] * v[2],
+];
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (a) => { const n = Math.hypot(...a) || 1; return a.map((v) => v / n); };
+
+const qmul = (a, b) => [
+  a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+  a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+  a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+];
+const qconj = (q) => [q[0], -q[1], -q[2], -q[3]];
+
+function eulerFromQ([w, x, y, z]) {
+  return {
+    roll: Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)),
+    pitch: Math.asin(clamp(2 * (w * y - z * x), -1, 1)),
+    yaw: Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)),
+  };
+}
+
+// Orientación a partir de la gravedad (rumbo 0)
+function qFromAccel(ax, ay, az) {
+  const roll = Math.atan2(ay, az);
+  const pitch = Math.atan2(-ax, Math.hypot(ay, az));
+  const cr = Math.cos(roll / 2), sr = Math.sin(roll / 2), cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
+  return [cr * cp, sr * cp, cr * sp, -sr * sp];
+}
+
+// Interpolación esférica entre dos orientaciones (t = 0 → a, t = 1 → b)
+function slerp(a, b, t) {
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (d < 0) { b = b.map((v) => -v); d = -d; }
+  let ka, kb;
+  if (d > 0.9995) { ka = 1 - t; kb = t; }
+  else {
+    const th = Math.acos(d), s = Math.sin(th);
+    ka = Math.sin((1 - t) * th) / s; kb = Math.sin(t * th) / s;
+  }
+  const q = a.map((v, i) => ka * v + kb * b[i]);
+  const n = Math.hypot(...q);
+  return q.map((v) => v / n);
+}
+
+class Madgwick {
+  constructor() { this.q = [1, 0, 0, 0]; }
+  // g*: rad/s, a*: cualquier unidad (se normaliza), dt: segundos
+  update(gx, gy, gz, ax, ay, az, dt, beta) {
+    let [q0, q1, q2, q3] = this.q;
+    let d0 = 0.5 * (-q1 * gx - q2 * gy - q3 * gz);
+    let d1 = 0.5 * (q0 * gx + q2 * gz - q3 * gy);
+    let d2 = 0.5 * (q0 * gy - q1 * gz + q3 * gx);
+    let d3 = 0.5 * (q0 * gz + q1 * gy - q2 * gx);
+    const an = Math.hypot(ax, ay, az);
+    if (an > 1e-6) {
+      ax /= an; ay /= an; az /= an;
+      const _2q0 = 2 * q0, _2q1 = 2 * q1, _2q2 = 2 * q2, _2q3 = 2 * q3;
+      const _4q0 = 4 * q0, _4q1 = 4 * q1, _4q2 = 4 * q2, _8q1 = 8 * q1, _8q2 = 8 * q2;
+      const q0q0 = q0 * q0, q1q1 = q1 * q1, q2q2 = q2 * q2, q3q3 = q3 * q3;
+      const s0 = _4q0 * q2q2 + _2q2 * ax + _4q0 * q1q1 - _2q1 * ay;
+      const s1 = _4q1 * q3q3 - _2q3 * ax + 4 * q0q0 * q1 - _2q0 * ay - _4q1 + _8q1 * q1q1 + _8q1 * q2q2 + _4q1 * az;
+      const s2 = 4 * q0q0 * q2 + _2q0 * ax + _4q2 * q3q3 - _2q3 * ay - _4q2 + _8q2 * q1q1 + _8q2 * q2q2 + _4q2 * az;
+      const s3 = 4 * q1q1 * q3 - _2q1 * ax + 4 * q2q2 * q3 - _2q2 * ay;
+      const sn = Math.hypot(s0, s1, s2, s3);
+      if (sn > 1e-9) { d0 -= beta * s0 / sn; d1 -= beta * s1 / sn; d2 -= beta * s2 / sn; d3 -= beta * s3 / sn; }
+    }
+    q0 += d0 * dt; q1 += d1 * dt; q2 += d2 * dt; q3 += d3 * dt;
+    const n = Math.hypot(q0, q1, q2, q3);
+    this.q = [q0 / n, q1 / n, q2 / n, q3 / n];
+  }
+}
+
+// ============================================================================
+// Montaje del sensor: matriz que pasa de ejes del SENSOR a ejes del AVIÓN.
+// Cada fila es un eje del avión (nariz, ala izquierda, arriba) escrito en ejes del sensor.
+// ============================================================================
+const MOUNTS = {
+  '+X': [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  '-X': [[-1, 0, 0], [0, -1, 0], [0, 0, 1]],
+  '+Y': [[0, 1, 0], [-1, 0, 0], [0, 0, 1]],
+  '-Y': [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+};
+const IDENT = MOUNTS['+X'];
+const mount = (() => {
+  const m = store.get('montaje');
+  if (m && Array.isArray(m.M) && m.M.length === 3) return m;
+  // En la protoboard de la foto el sensor queda girado 90° respecto del cable
+  return { mode: '+Y', M: MOUNTS['+Y'] };
+})();
+
+// ============================================================================
+// Estado y procesamiento de muestras
+// ============================================================================
+const filter = new Madgwick();
+const S = {
+  source: 'off',          // 'off' | 'serial' | 'demo'
+  initialized: false,
+  tPrev: 0, tStart: 0,    // s (tiempo de la placa)
+  zeroInv: [1, 0, 0, 0],  // inversa de la orientación de referencia ("Poner en cero")
+  qd: [1, 0, 0, 0],       // última orientación medida (ya con montaje y cero)
+  qView: [1, 0, 0, 0],    // orientación que se dibuja: se acerca suave a qd (interpolación)
+  interval: 0.02,         // s entre lecturas (promedio móvil), para ajustar la suavidad
+  lastWall: 0, lastFrame: 0, slowWarned: false,
+  pitch: 0, roll: 0, heading: 0, // grados, de qView (pitch + = nariz arriba, roll + = ala derecha abajo)
+  last: null,
+  gMag: 0, gPeak: 0,
+  lowCount: 0, freefallUntil: 0, freefalls: 0, shockUntil: 0, shockVal: 0, lastErrorAt: -1e9,
+  tMin: Infinity, tMax: -Infinity,
+  samplesThisSecond: 0, rate: 0,
+  paused: false, pausedAt: 0,
+  rec: false, rows: [], recStart: 0,
+  beacons: 0,             // bit 0 = izquierda, bit 1 = derecha
+};
+const gear = { target: false, lastTarget: false, pos: 0 }; // pos: 0 = guardado, 1 = abajo
+const crash = { state: 'ok', diveSince: 0, at: 0, count: 0 };
+const cal = { step: 0, collecting: false, buf: [], g1: null };
+
+// Buffer circular de los últimos ~20 s
+const N = 1024;
+const RB = { t: new Float64Array(N), a: [0, 1, 2].map(() => new Float32Array(N)),
+  g: [0, 1, 2].map(() => new Float32Array(N)), head: 0, count: 0 };
+const tempHist = []; // { t: ms, v }
+let lastTempPush = 0;
+
+function resetData() {
+  RB.head = 0; RB.count = 0;
+  tempHist.length = 0;
+  S.initialized = false; S.tMin = Infinity; S.tMax = -Infinity; S.gPeak = 0; S.last = null;
+  S.lastWall = 0; S.interval = 0.02;
+  if (crash.state !== 'ok') rebuild();
+}
+
+function ingest(s) {
+  // s = { t (s), ax, ay, az (g), gx, gy, gz (°/s), temp (°C) } en ejes del SENSOR
+  if (S.initialized && (s.t < S.tPrev || s.t - S.tPrev > 5)) resetData(); // la placa se reinició
+  const wall = performance.now();
+  if (S.lastWall) S.interval = 0.7 * S.interval + 0.3 * clamp((wall - S.lastWall) / 1000, 0.005, 2);
+  S.lastWall = wall;
+  if (cal.collecting) cal.buf.push([s.ax, s.ay, s.az]);
+
+  // Pasar a ejes del avión (en modo demo los datos ya vienen en ejes del avión)
+  const M = S.source === 'serial' ? mount.M : IDENT;
+  const [ax, ay, az] = mul3(M, [s.ax, s.ay, s.az]);
+  const [gx, gy, gz] = mul3(M, [s.gx, s.gy, s.gz]);
+
+  let first = false;
+  if (!S.initialized) {
+    filter.q = qFromAccel(ax, ay, az);
+    S.initialized = true; S.tStart = s.t; S.tPrev = s.t;
+    first = true;
+  } else {
+    const dt = s.t - S.tPrev;
+    S.tPrev = s.t;
+    if (dt > 0.2) {
+      // Pocas lecturas por segundo (firmware viejo): pitch y roll salen directo de la gravedad
+      filter.q = qFromAccel(ax, ay, az);
+    } else {
+      // Los primeros 2 s el filtro confía más en el acelerómetro para converger rápido
+      const beta = s.t - S.tStart < 2 ? 1.0 : 0.1;
+      filter.update(gx * DEG, gy * DEG, gz * DEG, ax, ay, az, dt, beta);
+    }
+  }
+
+  S.qd = qmul(S.zeroInv, filter.q);
+  if (first) S.qView = S.qd;
+
+  S.gMag = Math.hypot(s.ax, s.ay, s.az);
+  S.gPeak = Math.max(S.gPeak, S.gMag);
+  // Caída libre: |a| casi 0 durante al menos 3 lecturas seguidas (60 ms)
+  if (S.gMag < 0.35) {
+    S.lowCount++;
+    if (S.lowCount === 3) S.freefalls++;
+    if (S.lowCount >= 3) S.freefallUntil = wall + 1200;
+  } else S.lowCount = 0;
+  // Golpe: |a| de 2 g o más. Se muestra el valor máximo del golpe durante 1,5 s
+  if (S.gMag >= 2.0) {
+    if (wall >= S.shockUntil) S.shockVal = 0;
+    S.shockVal = Math.max(S.shockVal, S.gMag);
+    S.shockUntil = wall + 1500;
+  }
+
+  S.tMin = Math.min(S.tMin, s.temp);
+  S.tMax = Math.max(S.tMax, s.temp);
+  if (wall - lastTempPush >= 1000) {
+    tempHist.push({ t: wall, v: s.temp });
+    if (tempHist.length > 300) tempHist.shift();
+    lastTempPush = wall;
+  }
+
+  const i = RB.head;
+  RB.t[i] = s.t;
+  RB.a[0][i] = s.ax; RB.a[1][i] = s.ay; RB.a[2][i] = s.az;
+  RB.g[0][i] = s.gx; RB.g[1][i] = s.gy; RB.g[2][i] = s.gz;
+  RB.head = (i + 1) % N;
+  RB.count = Math.min(RB.count + 1, N);
+
+  S.last = s;
+  S.samplesThisSecond++;
+
+  if (S.rec) {
+    const e = eulerFromQ(S.qd);
+    S.rows.push([(s.t - S.recStart).toFixed(3), s.ax.toFixed(4), s.ay.toFixed(4), s.az.toFixed(4),
+      s.gx.toFixed(3), s.gy.toFixed(3), s.gz.toFixed(3), s.temp.toFixed(2),
+      (-e.pitch / DEG).toFixed(2), (e.roll / DEG).toFixed(2), (((-e.yaw / DEG) % 360 + 360) % 360).toFixed(2),
+      gear.target ? 1 : 0].join(','));
+  }
+}
+
+setInterval(() => { S.rate = S.samplesThisSecond; S.samplesThisSecond = 0; }, 1000);
+
+// ============================================================================
+// Líneas que llegan por el puerto serie
+// ============================================================================
+const RE_TEXT = /ACC\[g\]\s*X:\s*([-+\d.]+)\s*Y:\s*([-+\d.]+)\s*Z:\s*([-+\d.]+).*GYRO\[dps\]\s*X:\s*([-+\d.]+)\s*Y:\s*([-+\d.]+)\s*Z:\s*([-+\d.]+).*TEMP\s*([-+\d.]+)/;
+
+// Desvío del giroscopio: quieto no marca exactamente 0 °/s, y ese error haría girar
+// el rumbo solo. Al conectar se promedia 1 s con el sensor quieto y después se resta.
+const gyroCal = { bias: [0, 0, 0], sum: [0, 0, 0], sq: [0, 0, 0], n: 0, done: false, warned: false };
+function resetGyroCal() {
+  Object.assign(gyroCal, { bias: [0, 0, 0], sum: [0, 0, 0], sq: [0, 0, 0], n: 0, done: false, warned: false });
+}
+function calibrateGyro(g) {
+  if (gyroCal.done) return;
+  for (let k = 0; k < 3; k++) { gyroCal.sum[k] += g[k]; gyroCal.sq[k] += g[k] * g[k]; }
+  if (++gyroCal.n < 50) return; // 50 lecturas = 1 s
+  const mean = gyroCal.sum.map((s) => s / gyroCal.n);
+  const sd = gyroCal.sq.map((q, k) => Math.sqrt(Math.max(0, q / gyroCal.n - mean[k] ** 2)));
+  if (Math.max(...sd) < 0.6 && Math.max(...mean.map(Math.abs)) < 15) {
+    gyroCal.bias = mean; gyroCal.done = true;
+    logLine(`— Giroscopio calibrado. Desvío X ${mean[0].toFixed(2)} · Y ${mean[1].toFixed(2)} · Z ${mean[2].toFixed(2)} °/s —`, 'info');
+    return;
+  }
+  // Se estaba moviendo: se vuelve a intentar con el próximo segundo
+  Object.assign(gyroCal, { sum: [0, 0, 0], sq: [0, 0, 0], n: 0 });
+  if (!gyroCal.warned) { gyroCal.warned = true; toast('Dejá el sensor quieto un segundo para calibrar el giroscopio.', 'info'); }
+}
+
+function processLine(line) {
+  if (!line) return;
+  if (line.startsWith('D,')) {
+    const v = line.split(',').slice(1).map(Number);
+    if (v.length >= 8 && v.every(Number.isFinite)) {
+      if (S.source === 'serial') {
+        calibrateGyro([v[4], v[5], v[6]]);
+        for (let k = 0; k < 3; k++) v[4 + k] -= gyroCal.bias[k];
+      }
+      ingest({ t: v[0] / 1e6, ax: v[1], ay: v[2], az: v[3], gx: v[4], gy: v[5], gz: v[6], temp: v[7] });
+      if (v.length >= 10) { gear.target = v[8] === 1; S.beacons = v[9] | 0; }
+      return;
+    }
+  }
+  logLine(line, line.startsWith('ERROR') ? 'err' : '');
+  if (line.startsWith('TREN:')) { gear.target = /abajo/.test(line); return; }
+  if (line.startsWith('ERROR')) { S.lastErrorAt = performance.now(); return; }
+  // Firmware viejo (sin modo rápido): usa las líneas de texto, 1 o 2 por segundo
+  const m = line.match(RE_TEXT);
+  if (m) {
+    const v = m.slice(1).map(Number);
+    ingest({ t: performance.now() / 1000, ax: v[0], ay: v[1], az: v[2], gx: v[3], gy: v[4], gz: v[5], temp: v[6] });
+    const tr = line.match(/TREN\s+(abajo|arriba)/);
+    if (tr) gear.target = tr[1] === 'abajo';
+    if (!S.slowWarned && S.source === 'serial') {
+      S.slowWarned = true;
+      toast('La placa manda pocas lecturas por segundo: tiene el firmware anterior. Grabale el nuevo (BOOTSEL + cargo run --release) y vas a tener 50 lecturas por segundo.', 'info');
+    }
+  }
+}
+
+const consoleEl = $('#console'), consolePop = $('#console-pop');
+function logLine(text, cls = '') {
+  const div = document.createElement('div');
+  if (cls) div.className = cls;
+  div.textContent = text;
+  consoleEl.append(div);
+  while (consoleEl.childElementCount > 300) consoleEl.firstElementChild.remove();
+  if (consolePop.matches(':popover-open')) consoleEl.scrollTop = consoleEl.scrollHeight;
+}
+consolePop.addEventListener('toggle', (e) => { if (e.newState === 'open') consoleEl.scrollTop = consoleEl.scrollHeight; });
+
+// ============================================================================
+// Web Serial
+// ============================================================================
+const MINILAB = { usbVendorId: 0x16c0, usbProductId: 0x27dd };
+let port = null, reader = null, pipeClosed = null;
+const enc = new TextEncoder();
+
+function setStatus(state, text) {
+  $('#status').dataset.state = state;
+  $('#status-text').textContent = text;
+}
+
+function updateButtons() {
+  const on = S.source === 'serial';
+  $('#btn-connect').disabled = on;
+  $('#btn-disconnect').disabled = !on;
+  $('#btn-demo').textContent = S.source === 'demo' ? 'Detener demo' : 'Modo demo';
+}
+
+async function send(text) {
+  if (!port?.writable) return;
+  const w = port.writable.getWriter();
+  try { await w.write(enc.encode(text)); } finally { w.releaseLock(); }
+}
+
+async function connect() {
+  if (!('serial' in navigator)) {
+    toast('Este navegador no tiene Web Serial. Abrí el panel en Google Chrome (o Edge) de escritorio.');
+    return;
+  }
+  stopDemo();
+  let p;
+  try {
+    const granted = await navigator.serial.getPorts();
+    p = granted.find((pt) => {
+      const i = pt.getInfo();
+      return i.usbVendorId === MINILAB.usbVendorId && i.usbProductId === MINILAB.usbProductId;
+    });
+    if (!p) p = await navigator.serial.requestPort({ filters: [MINILAB] });
+  } catch (e) {
+    if (e.name !== 'NotFoundError') toast('No se pudo elegir el puerto: ' + e.message);
+    return; // NotFoundError = cerraste el selector sin elegir
+  }
+  try {
+    await p.open({ baudRate: 115200, bufferSize: 8192 });
+  } catch (e) {
+    toast('No se pudo abrir el puerto. Puede estar abierto en otro programa (Serial Monitor de VS Code o ver-serial.ps1): cerralo y probá de nuevo.');
+    setStatus('error', 'Puerto ocupado');
+    return;
+  }
+  port = p;
+  try { await port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch { /* opcional */ }
+  resetData();
+  resetGyroCal();
+  S.slowWarned = false;
+  S.source = 'serial';
+  setStatus('serial', 'Conectado');
+  updateButtons();
+  logLine('— Conectado. Dejá el sensor quieto 1 s para calibrar el giroscopio —', 'info');
+  readLoop();
+}
+
+async function readLoop() {
+  const decoder = new TextDecoderStream();
+  pipeClosed = port.readable.pipeTo(decoder.writable).catch(() => {});
+  reader = decoder.readable.getReader();
+  let buf = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        processLine(buf.slice(0, i).replace(/\r$/, ''));
+        buf = buf.slice(i + 1);
+      }
+      if (buf.length > 8192) buf = '';
+    }
+  } catch (e) {
+    logLine('— Se perdió la conexión: ' + e.message + ' —', 'err');
+  } finally {
+    reader.releaseLock();
+  }
+  if (S.source === 'serial') await cleanupPort('Desconectado');
+}
+
+async function cleanupPort(text) {
+  const p = port;
+  port = null;
+  S.source = 'off';
+  S.beacons = 0;
+  try { await pipeClosed; } catch {}
+  try { await p?.close(); } catch {}
+  setStatus('off', text);
+  updateButtons();
+}
+
+async function disconnect() {
+  if (!port) return;
+  S.source = 'off';
+  try { await reader?.cancel(); } catch {}
+  await cleanupPort('Desconectado');
+  logLine('— Desconectado —', 'info');
+}
+
+if ('serial' in navigator) {
+  navigator.serial.addEventListener('disconnect', (e) => {
+    if (e.target === port) toast('Se desconectó la placa.', 'info');
+  });
+} else {
+  setStatus('error', 'Sin Web Serial: usá Chrome');
+}
+
+// ============================================================================
+// Modo demo (datos simulados en ejes del avión, para probar sin la placa)
+// ============================================================================
+let demoTimer = null, demoT0 = 0;
+function startDemo() {
+  if (S.source === 'serial') { toast('Desconectá la placa antes de usar el modo demo.', 'info'); return; }
+  resetData();
+  S.source = 'demo';
+  demoT0 = performance.now();
+  demoTimer = setInterval(demoStep, 20);
+  setStatus('demo', 'Demo · datos simulados');
+  updateButtons();
+}
+function stopDemo() {
+  if (!demoTimer) return;
+  clearInterval(demoTimer); demoTimer = null;
+  S.source = 'off';
+  S.beacons = 0;
+  setStatus('off', 'Desconectado');
+  updateButtons();
+}
+function demoStep() {
+  const t = (performance.now() - demoT0) / 1000;
+  // Ángulos (convención matemática) y sus derivadas, en grados
+  const phi = 25 * Math.sin(0.6 * t) + 8 * Math.sin(1.7 * t);
+  const th = 15 * Math.sin(0.43 * t + 1);
+  const psi = 40 * Math.sin(0.21 * t);
+  const dphi = 25 * 0.6 * Math.cos(0.6 * t) + 8 * 1.7 * Math.cos(1.7 * t);
+  const dth = 15 * 0.43 * Math.cos(0.43 * t + 1);
+  const dpsi = 40 * 0.21 * Math.cos(0.21 * t);
+  const f = phi * DEG, h = th * DEG;
+  const noise = () => (Math.random() - 0.5) * 0.02;
+  const bump = (t % 15) > 7.5 && (t % 15) < 7.56 ? 1.4 : 0; // un golpe cada 15 s
+  ingest({
+    t,
+    ax: -Math.sin(h) + noise() + bump,
+    ay: Math.cos(h) * Math.sin(f) + noise(),
+    az: Math.cos(h) * Math.cos(f) + noise() + bump,
+    gx: dphi - dpsi * Math.sin(h),
+    gy: dth * Math.cos(f) + dpsi * Math.cos(h) * Math.sin(f),
+    gz: -dth * Math.sin(f) + dpsi * Math.cos(h) * Math.cos(f),
+    temp: 27 + 2 * Math.sin(t / 30) + noise(),
+  });
+  // Balizas simuladas, con el mismo patrón que el firmware: alternan cada medio segundo
+  S.beacons = Math.floor(t * 2) % 2 === 0 ? 1 : 2;
+}
+
+// ============================================================================
+// Canvas: tamaño nítido en pantallas de alta densidad
+// ============================================================================
+function setupCanvas(cv) {
+  const ro = new ResizeObserver(() => {
+    const r = cv.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = Math.max(1, Math.round(r.width * dpr));
+    cv.height = Math.max(1, Math.round(r.height * dpr));
+    cv._w = r.width; cv._h = r.height; cv._dpr = dpr;
+  });
+  ro.observe(cv);
+  return cv;
+}
+function begin(cv) {
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(cv._dpr || 1, 0, 0, cv._dpr || 1, 0, 0);
+  ctx.clearRect(0, 0, cv._w || 0, cv._h || 0);
+  return ctx;
+}
+const cvs = {};
+for (const id of ['horizon', 'bubble', 'temp', 'temp-spark', 'gmeter', 'chart-acc', 'chart-gyr', 'compass']) {
+  cvs[id] = setupCanvas(document.getElementById(id));
+}
+
+// ============================================================================
+// Horizonte artificial
+// ============================================================================
+function drawHorizon() {
+  const cv = cvs.horizon, w = cv._w, h = cv._h;
+  if (!w || h < 20) return;
+  const ctx = begin(cv);
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 4;
+  const pxDeg = R / 40;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
+  ctx.translate(cx, cy);
+  ctx.rotate(-S.roll * DEG);
+  const off = clamp(S.pitch, -90, 90) * pxDeg;
+  const sky = ctx.createLinearGradient(0, -2 * R + off, 0, off);
+  sky.addColorStop(0, '#0f3866'); sky.addColorStop(1, '#2f74b8');
+  ctx.fillStyle = sky; ctx.fillRect(-3 * R, -4 * R + off, 6 * R, 4 * R);
+  const ground = ctx.createLinearGradient(0, off, 0, off + 2 * R);
+  ground.addColorStop(0, '#7a5230'); ground.addColorStop(1, '#3d2716');
+  ctx.fillStyle = ground; ctx.fillRect(-3 * R, off, 6 * R, 4 * R);
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-3 * R, off); ctx.lineTo(3 * R, off); ctx.stroke();
+  // Escalera de pitch
+  ctx.font = '11px system-ui'; ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 1.5;
+  for (let p = -60; p <= 60; p += 10) {
+    if (p === 0) continue;
+    const y = off - p * pxDeg;
+    const half = p % 20 === 0 ? R * 0.32 : R * 0.16;
+    ctx.beginPath(); ctx.moveTo(-half, y); ctx.lineTo(half, y); ctx.stroke();
+    if (p % 20 === 0 && R > 60) {
+      ctx.textAlign = 'right'; ctx.fillText(Math.abs(p), -half - 5, y);
+      ctx.textAlign = 'left'; ctx.fillText(Math.abs(p), half + 5, y);
+    }
+  }
+  ctx.restore();
+  // Escala de roll (fija) y puntero (gira con el horizonte)
+  ctx.save(); ctx.translate(cx, cy);
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5;
+  for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+    const r1 = R - 2, r2 = R - (a % 30 === 0 ? 14 : 9);
+    const ang = (a - 90) * DEG;
+    ctx.beginPath(); ctx.moveTo(r1 * Math.cos(ang), r1 * Math.sin(ang)); ctx.lineTo(r2 * Math.cos(ang), r2 * Math.sin(ang)); ctx.stroke();
+  }
+  ctx.rotate(-S.roll * DEG);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.moveTo(0, -R + 16); ctx.lineTo(-6, -R + 27); ctx.lineTo(6, -R + 27); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // Símbolo del avión (fijo)
+  ctx.save(); ctx.translate(cx, cy);
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  const wing = () => { ctx.beginPath(); ctx.moveTo(-R * 0.55, 0); ctx.lineTo(-R * 0.18, 0); ctx.lineTo(-R * 0.1, R * 0.08);
+    ctx.moveTo(R * 0.55, 0); ctx.lineTo(R * 0.18, 0); ctx.lineTo(R * 0.1, R * 0.08); ctx.stroke(); };
+  wing(); ctx.strokeStyle = '#f2a600'; ctx.lineWidth = 3.5; wing();
+  ctx.fillStyle = '#f2a600'; ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = C.axis; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+}
+
+// ============================================================================
+// Nivel de burbuja
+// ============================================================================
+const BUBBLE_RANGE = 30; // grados hasta el borde
+function drawBubble() {
+  const cv = cvs.bubble, w = cv._w, h = cv._h;
+  if (!w || h < 20) return;
+  const ctx = begin(cv);
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 4;
+  const g = ctx.createRadialGradient(cx, cy - R * 0.3, R * 0.1, cx, cy, R);
+  g.addColorStop(0, '#2c3a26'); g.addColorStop(1, '#161d13');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = C.axis; ctx.lineWidth = 1;
+  ctx.font = '10px system-ui'; ctx.fillStyle = C.ink2; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+  for (const d of [5, 15, 30]) {
+    const r = (d / BUBBLE_RANGE) * R;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    if (R > 50) ctx.fillText(d + '°', cx + r * 0.71 + 2, cy - r * 0.71 - 1);
+  }
+  ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+  // La burbuja va hacia el lado más alto
+  let bx = (-S.roll / BUBBLE_RANGE) * R, by = (-S.pitch / BUBBLE_RANGE) * R;
+  const br = R * 0.13, lim = R - br - 2, d = Math.hypot(bx, by);
+  if (d > lim) { bx *= lim / d; by *= lim / d; }
+  const level = Math.abs(S.pitch) < 1 && Math.abs(S.roll) < 1;
+  const centerR = (1 / BUBBLE_RANGE) * R + br;
+  ctx.strokeStyle = level ? C.good : '#5a5a5a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, centerR, 0, Math.PI * 2); ctx.stroke();
+  const bg = ctx.createRadialGradient(cx + bx - br * 0.35, cy + by - br * 0.35, 1, cx + bx, cy + by, br);
+  bg.addColorStop(0, '#ffffff'); bg.addColorStop(1, level ? 'rgba(83,197,86,0.75)' : 'rgba(220,235,200,0.55)');
+  ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(cx + bx, cy + by, br, 0, Math.PI * 2); ctx.fill();
+  ctx.font = '11px system-ui'; ctx.fillStyle = C.ink2; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillText('nariz', cx, cy - R + 4);
+}
+
+// ============================================================================
+// Temperatura: arco 0–60 °C + historial
+// ============================================================================
+const T_MIN = 0, T_MAX = 60;
+function drawTemp() {
+  const cv = cvs.temp, w = cv._w, h = cv._h;
+  if (!w || h < 30) return;
+  const ctx = begin(cv);
+  // Arco de 3/4 de vuelta: el radio se calcula para que entren el arco y las etiquetas
+  const k = Math.sin(Math.PI / 4);
+  const R = Math.max(14, Math.min(w * 0.34, (h - 12 - 16 * k - 12) / (1 + k)));
+  const cx = w / 2, cy = R + 9;
+  const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = C.grid; ctx.lineWidth = Math.max(6, R * 0.13);
+  ctx.beginPath(); ctx.arc(cx, cy, R, a0, a1); ctx.stroke();
+  const t = S.last?.temp;
+  if (t !== undefined) {
+    const f = clamp((t - T_MIN) / (T_MAX - T_MIN), 0, 1);
+    ctx.strokeStyle = C.temp;
+    ctx.beginPath(); ctx.arc(cx, cy, R, a0, a0 + (a1 - a0) * f); ctx.stroke();
+  }
+  ctx.fillStyle = C.ink2; ctx.font = '11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const v of [0, 20, 40, 60]) {
+    const a = a0 + (a1 - a0) * ((v - T_MIN) / (T_MAX - T_MIN));
+    ctx.fillText(v + '°', cx + (R + 16) * Math.cos(a), cy + (R + 16) * Math.sin(a));
+  }
+  ctx.fillStyle = C.ink; ctx.font = `600 ${Math.round(clamp(R * 0.42, 16, 34))}px system-ui`;
+  ctx.fillText(t === undefined ? '—' : t.toFixed(1), cx, cy - 4);
+  ctx.fillStyle = C.ink2; ctx.font = '12px system-ui';
+  ctx.fillText('°C', cx, cy + clamp(R * 0.32, 12, 24));
+}
+
+let sparkHover = null;
+function drawTempSpark() {
+  const cv = cvs['temp-spark'], w = cv._w, h = cv._h;
+  if (!w || h < 12) return;
+  const ctx = begin(cv);
+  if (tempHist.length < 2) {
+    ctx.fillStyle = C.ink2; ctx.font = '11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Historial (1 punto por segundo)', w / 2, h / 2);
+    return;
+  }
+  let lo = Infinity, hi = -Infinity;
+  for (const p of tempHist) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v); }
+  if (hi - lo < 1) { const m = (hi + lo) / 2; lo = m - 0.5; hi = m + 0.5; }
+  // Ventana que crece con los datos (mín. 30 s, máx. 5 min)
+  const now = performance.now(), span = clamp(now - tempHist[0].t, 30000, 300000);
+  const X = (t) => w * (1 - (now - t) / span), Y = (v) => h - 4 - (h - 8) * ((v - lo) / (hi - lo));
+  ctx.strokeStyle = C.temp; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  tempHist.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.v)) : ctx.moveTo(X(p.t), Y(p.v))));
+  ctx.stroke();
+  ctx.fillStyle = C.ink2; ctx.font = '10px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.fillText(span >= 60000 ? `últimos ${Math.round(span / 60000)} min` : `últimos ${Math.round(span / 1000)} s`, 2, 0);
+  if (sparkHover !== null) {
+    let best = tempHist[0];
+    const tAt = now - (1 - sparkHover / w) * span;
+    for (const p of tempHist) if (Math.abs(p.t - tAt) < Math.abs(best.t - tAt)) best = p;
+    const x = X(best.t), y = Y(best.v);
+    ctx.strokeStyle = C.axis; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    ctx.fillStyle = C.temp; ctx.strokeStyle = C.surface; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    showTip(cv, x, `<div class="t">hace ${Math.round((now - best.t) / 1000)} s</div><div class="row"><span>Temp.</span><b>${best.v.toFixed(1)} °C</b></div>`);
+  }
+}
+
+// ============================================================================
+// Medidor de fuerza G (|a| total), con pico
+// ============================================================================
+const G_MAX = 3;
+function drawGmeter() {
+  const cv = cvs.gmeter, w = cv._w, h = cv._h;
+  if (!w || h < 40) return;
+  const ctx = begin(cv);
+  // Lugar para: arco arriba, y debajo del eje el valor y la línea del pico
+  const R = Math.max(20, Math.min(w * 0.4, (h - 46) / 1.5));
+  const cx = w / 2, cy = (h - (1.5 * R + 40)) / 2 + R + 4;
+  const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
+  const ang = (g) => a0 + (a1 - a0) * clamp(g / G_MAX, 0, 1);
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = C.grid; ctx.lineWidth = 9;
+  ctx.beginPath(); ctx.arc(cx, cy, R, a0, a1); ctx.stroke();
+  ctx.strokeStyle = '#3d4a3d'; // zona de reposo (≈1 g)
+  ctx.beginPath(); ctx.arc(cx, cy, R, ang(0.9), ang(1.1)); ctx.stroke();
+  ctx.strokeStyle = C.ink2; ctx.fillStyle = C.ink2; ctx.lineWidth = 1.5;
+  ctx.font = '11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let g = 0; g <= G_MAX + 1e-9; g += 0.5) {
+    const a = ang(g), r1 = R - 7, r2 = R - (g % 1 === 0 ? 18 : 12);
+    ctx.beginPath(); ctx.moveTo(cx + r1 * Math.cos(a), cy + r1 * Math.sin(a)); ctx.lineTo(cx + r2 * Math.cos(a), cy + r2 * Math.sin(a)); ctx.stroke();
+    if (g % 1 === 0 && R > 45) ctx.fillText(g + ' g', cx + (R - 30) * Math.cos(a), cy + (R - 30) * Math.sin(a));
+  }
+  if (S.gPeak > 0) { // marca del pico
+    const a = ang(S.gPeak);
+    ctx.fillStyle = C.peak;
+    ctx.beginPath();
+    ctx.moveTo(cx + (R + 2) * Math.cos(a), cy + (R + 2) * Math.sin(a));
+    ctx.lineTo(cx + (R + 13) * Math.cos(a - 0.06), cy + (R + 13) * Math.sin(a - 0.06));
+    ctx.lineTo(cx + (R + 13) * Math.cos(a + 0.06), cy + (R + 13) * Math.sin(a + 0.06));
+    ctx.closePath(); ctx.fill();
+  }
+  const a = ang(S.gMag); // aguja
+  ctx.strokeStyle = C.ink; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + (R - 6) * Math.cos(a), cy + (R - 6) * Math.sin(a)); ctx.stroke();
+  ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+  const vy = cy + R * 0.42;
+  ctx.font = '600 22px system-ui'; ctx.textBaseline = 'top';
+  ctx.fillText(S.last ? S.gMag.toFixed(2) + ' g' : '—', cx, vy);
+  ctx.font = '12px system-ui'; ctx.fillStyle = C.ink2;
+  ctx.fillText('pico ', cx - 22, vy + 26);
+  ctx.fillStyle = C.peak; ctx.fillText('▲', cx + 2, vy + 26);
+  ctx.fillStyle = C.ink2; ctx.fillText(S.gPeak.toFixed(2) + ' g', cx + 36, vy + 26);
+}
+
+// ============================================================================
+// Brújula de rumbo
+// ============================================================================
+function drawCompass() {
+  const cv = cvs.compass, w = cv._w, h = cv._h;
+  if (!w || h < 40) return;
+  const ctx = begin(cv);
+  const cx = w / 2, cy = h / 2 + 5, R = Math.min(w, h) / 2 - 14;
+  ctx.fillStyle = '#121212'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-S.heading * DEG);
+  ctx.strokeStyle = C.ink2; ctx.fillStyle = C.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let d = 0; d < 360; d += 10) {
+    const a = (d - 90) * DEG, major = d % 30 === 0;
+    ctx.lineWidth = major ? 2 : 1;
+    ctx.beginPath(); ctx.moveTo((R - 2) * Math.cos(a), (R - 2) * Math.sin(a));
+    ctx.lineTo((R - (major ? 12 : 7)) * Math.cos(a), (R - (major ? 12 : 7)) * Math.sin(a)); ctx.stroke();
+  }
+  const labels = { 0: 'N', 90: 'E', 180: 'S', 270: 'O' };
+  for (let d = 0; d < 360; d += 30) {
+    if (!labels[d] && R < 70) continue;
+    const a = (d - 90) * DEG, r = R - 24;
+    ctx.save(); ctx.translate(r * Math.cos(a), r * Math.sin(a)); ctx.rotate(d * DEG);
+    ctx.font = labels[d] ? '700 14px system-ui' : '10px system-ui';
+    ctx.fillStyle = labels[d] ? C.ink : C.ink2;
+    ctx.fillText(labels[d] || String(d), 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+  // Línea de fe (fija, arriba) y avioncito
+  ctx.fillStyle = '#f2a600';
+  ctx.beginPath(); ctx.moveTo(cx, cy - R - 2); ctx.lineTo(cx - 6, cy - R - 11); ctx.lineTo(cx + 6, cy - R - 11); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#f2a600'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  const s = clamp(R * 0.22, 8, 16);
+  ctx.beginPath(); ctx.moveTo(cx, cy - s); ctx.lineTo(cx, cy + s * 0.9); ctx.moveTo(cx - s, cy - s * 0.1); ctx.lineTo(cx + s, cy - s * 0.1);
+  ctx.moveTo(cx - s * 0.45, cy + s * 0.75); ctx.lineTo(cx + s * 0.45, cy + s * 0.75); ctx.stroke();
+  ctx.fillStyle = C.ink; ctx.font = '600 15px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillText(String(Math.round(S.heading) % 360).padStart(3, '0') + '°', cx, cy + s + 6);
+}
+
+// ============================================================================
+// Gráficos de líneas (X, Y, Z) con cursor y etiquetas directas
+// ============================================================================
+const WINDOW_S = 10;
+const hover = { 'chart-acc': null, 'chart-gyr': null };
+function niceGyroMax(maxAbs) {
+  for (const m of [25, 50, 100, 150, 250, 500]) if (maxAbs <= m) return m;
+  return 500;
+}
+function drawChart(id, arrays, unit, decimals, fixedMax) {
+  const cv = cvs[id], w = cv._w, h = cv._h;
+  if (!w || h < 40) return;
+  const ctx = begin(cv);
+  const L = 42, Rp = 74, T = 6, B = 20;
+  const pw = w - L - Rp, ph = h - T - B;
+  const newest = RB.count ? RB.t[(RB.head - 1 + N) % N] : 0;
+  const tEnd = S.paused ? S.pausedAt : newest;
+  const idx = []; // muestras visibles, de la más vieja a la más nueva
+  for (let k = RB.count - 1; k >= 0; k--) {
+    const i = (RB.head - 1 - k + N * 2) % N;
+    const dt = tEnd - RB.t[i];
+    if (dt <= WINDOW_S && dt >= 0) idx.push(i);
+  }
+  let maxV = fixedMax;
+  if (!fixedMax) {
+    let m = 0;
+    for (const i of idx) for (const a of arrays) m = Math.max(m, Math.abs(a[i]));
+    maxV = niceGyroMax(m);
+  }
+  const X = (t) => L + pw * (1 - (tEnd - t) / WINDOW_S);
+  const Y = (v) => T + ph * (0.5 - v / (2 * maxV));
+  ctx.font = '11px system-ui'; ctx.fillStyle = C.ink2; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  const ticks = ph > 110 ? [-1, -0.5, 0, 0.5, 1] : [-1, 0, 1];
+  for (const f of ticks) {
+    const v = f * maxV, y = Y(v);
+    ctx.strokeStyle = f === 0 ? C.axis : C.grid; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(L, Math.round(y) + 0.5); ctx.lineTo(L + pw, Math.round(y) + 0.5); ctx.stroke();
+    ctx.fillText((v > 0 ? '+' : '') + (Number.isInteger(v) ? v : v.toFixed(1)), L - 6, y);
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (let s = 0; s <= WINDOW_S; s += 2) {
+    const x = L + pw * (1 - s / WINDOW_S);
+    ctx.fillText(s === 0 ? 'ahora' : `−${s} s`, x, T + ph + 5);
+  }
+  if (!idx.length) {
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Sin datos: tocá Conectar o Modo demo', L + pw / 2, T + ph / 2 - 14);
+    return;
+  }
+  ctx.save();
+  ctx.beginPath(); ctx.rect(L, T - 2, pw, ph + 4); ctx.clip();
+  ctx.lineWidth = 2; ctx.lineJoin = 'round';
+  arrays.forEach((a, s) => {
+    ctx.strokeStyle = AXIS_COLORS[s];
+    ctx.beginPath();
+    idx.forEach((i, k) => { const x = X(RB.t[i]), y = Y(a[i]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+  });
+  ctx.restore();
+  // Etiquetas directas al final de cada línea (separadas para que no se pisen)
+  const lastI = idx[idx.length - 1];
+  const labels = arrays.map((a, s) => ({ s, v: a[lastI], y: clamp(Y(a[lastI]), T + 6, T + ph - 6) }))
+    .sort((p, q) => p.y - q.y);
+  for (let k = 1; k < labels.length; k++) if (labels[k].y - labels[k - 1].y < 15) labels[k].y = labels[k - 1].y + 15;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '12px system-ui';
+  for (const lb of labels) {
+    ctx.fillStyle = AXIS_COLORS[lb.s];
+    ctx.beginPath(); ctx.arc(L + pw + 10, lb.y, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = C.ink;
+    ctx.fillText(`${'XYZ'[lb.s]} ${fmt(lb.v, decimals)}`, L + pw + 18, lb.y);
+  }
+  const hx = hover[id]; // cursor con tooltip
+  if (hx !== null && hx >= L && hx <= L + pw) {
+    const tAt = tEnd - (1 - (hx - L) / pw) * WINDOW_S;
+    let best = idx[0];
+    for (const i of idx) if (Math.abs(RB.t[i] - tAt) < Math.abs(RB.t[best] - tAt)) best = i;
+    const x = X(RB.t[best]);
+    ctx.strokeStyle = C.ink2; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, T + ph); ctx.stroke();
+    arrays.forEach((a, s) => {
+      ctx.fillStyle = AXIS_COLORS[s]; ctx.strokeStyle = C.surface; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, Y(a[best]), 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    });
+    const rows = arrays.map((a, s) =>
+      `<div class="row"><span><i class="sw ${'xyz'[s]}"></i>${'XYZ'[s]}</span><b>${fmt(a[best], decimals)} ${unit}</b></div>`).join('');
+    showTip(cv, x, `<div class="t">${(tEnd - RB.t[best]).toFixed(2)} s atrás</div>${rows}`);
+  }
+}
+
+// Tooltip compartido
+const tip = $('#tip');
+let tipOwner = null;
+function showTip(cv, x, html) {
+  const r = cv.getBoundingClientRect();
+  tip.innerHTML = html;
+  tip.hidden = false;
+  tipOwner = cv;
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let left = r.left + x + 14;
+  if (left + tw > window.innerWidth - 8) left = r.left + x - tw - 14;
+  tip.style.left = left + 'px';
+  tip.style.top = Math.min(r.top + 8, window.innerHeight - th - 8) + 'px';
+}
+function bindHover(id, setter) {
+  const cv = cvs[id];
+  cv.addEventListener('pointermove', (e) => setter(e.clientX - cv.getBoundingClientRect().left));
+  cv.addEventListener('pointerleave', () => { setter(null); if (tipOwner === cv) tip.hidden = true; });
+}
+bindHover('chart-acc', (v) => (hover['chart-acc'] = v));
+bindHover('chart-gyr', (v) => (hover['chart-gyr'] = v));
+bindHover('temp-spark', (v) => (sparkHover = v));
+
+// ============================================================================
+// Sonidos: explosión y tren de aterrizaje (Web Audio, sin archivos)
+// ============================================================================
+let actx = null, soundOn = store.get('sonido') !== false;
+document.addEventListener('pointerdown', () => {
+  // Chrome solo deja crear el audio después de un clic
+  if (!actx) { try { actx = new AudioContext(); } catch { /* sin audio */ } }
+  else if (actx.state === 'suspended') actx.resume();
+});
+function boom() {
+  if (!soundOn || !actx) return;
+  const t = actx.currentTime, sr = actx.sampleRate, len = 1.6;
+  const buf = actx.createBuffer(1, Math.floor(len * sr), sr), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.5);
+  const src = actx.createBufferSource(); src.buffer = buf;
+  const lp = actx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(1800, t); lp.frequency.exponentialRampToValueAtTime(120, t + 1.4);
+  const gn = actx.createGain(); gn.gain.setValueAtTime(0.7, t); gn.gain.exponentialRampToValueAtTime(0.001, t + len);
+  src.connect(lp).connect(gn).connect(actx.destination); src.start(t);
+  const osc = actx.createOscillator(); osc.frequency.setValueAtTime(90, t); osc.frequency.exponentialRampToValueAtTime(30, t + 0.6);
+  const og = actx.createGain(); og.gain.setValueAtTime(0.7, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+  osc.connect(og).connect(actx.destination); osc.start(t); osc.stop(t + 0.75);
+}
+
+function noiseBuffer(sec) {
+  const n = Math.max(1, Math.floor(sec * actx.sampleRate));
+  const b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+}
+// Chasquido metálico corto (ruido filtrado alrededor de una frecuencia)
+function clack(t, vol, freq) {
+  const s = actx.createBufferSource(); s.buffer = noiseBuffer(0.08);
+  const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = 4;
+  const g = actx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+  s.connect(bp).connect(g).connect(actx.destination); s.start(t);
+}
+
+// Tren de aterrizaje: zumbido del motor hidráulico mientras se mueve
+// (al subir suena más agudo y esforzado) y un golpe metálico cuando se traba
+let gearMotor = null;
+function gearMotorStart(down, dur) {
+  gearMotorStop();
+  if (!soundOn || !actx || dur < 0.05) return;
+  const t = actx.currentTime;
+  const out = actx.createGain();
+  out.gain.setValueAtTime(0.0001, t);
+  out.gain.exponentialRampToValueAtTime(0.2, t + 0.12);
+  out.gain.setValueAtTime(0.2, t + Math.max(0.12, dur - 0.2));
+  out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650; lp.Q.value = 3;
+  lp.connect(out).connect(actx.destination);
+  const [f0, f1] = down ? [150, 112] : [100, 145];
+  const nodes = [0, 9].map((detune) => {
+    const o = actx.createOscillator(); o.type = 'sawtooth'; o.detune.value = detune;
+    o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f1, t + dur);
+    o.connect(lp); o.start(t); o.stop(t + dur + 0.05);
+    return o;
+  });
+  const hiss = actx.createBufferSource(); hiss.buffer = noiseBuffer(dur + 0.05); // siseo hidráulico
+  const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2400; bp.Q.value = 0.7;
+  const hg = actx.createGain(); hg.gain.value = 0.25;
+  hiss.connect(bp).connect(hg).connect(out); hiss.start(t);
+  nodes.push(hiss);
+  clack(t, 0.25, 1900); // se destraba
+  gearMotor = { out, nodes };
+}
+function gearMotorStop() {
+  if (!gearMotor) return;
+  const t = actx.currentTime;
+  gearMotor.out.gain.cancelScheduledValues(t);
+  gearMotor.out.gain.setTargetAtTime(0.0001, t, 0.03);
+  for (const n of gearMotor.nodes) { try { n.stop(t + 0.2); } catch { /* ya terminó */ } }
+  gearMotor = null;
+}
+function gearLock() {
+  gearMotorStop();
+  if (!soundOn || !actx) return;
+  const t = actx.currentTime;
+  const o = actx.createOscillator(); // golpe grave
+  o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+  const og = actx.createGain(); og.gain.setValueAtTime(0.55, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+  o.connect(og).connect(actx.destination); o.start(t); o.stop(t + 0.32);
+  clack(t, 0.5, 1100);        // traba metálica
+  clack(t + 0.05, 0.25, 2800);
+}
+
+// ============================================================================
+// Choque: si la nariz queda apuntando hacia abajo, casi vertical, el avión explota
+// ============================================================================
+const DIVE_NOSE_Z = -0.95;  // componente vertical de la nariz (−1 = recto hacia abajo, ≈ 72° o más)
+const DIVE_HOLD_MS = 600;   // cuánto tiempo tiene que quedarse así
+function updateCrash(now) {
+  if (!S.initialized) return;
+  const [w, x, y, z] = S.qd;
+  const noseZ = 2 * (x * z - w * y);       // nariz en coordenadas del mundo, componente vertical
+  const upZ = 1 - 2 * (x * x + y * y);     // "techo" del avión, componente vertical
+  if (crash.state === 'ok') {
+    if (S.source !== 'off' && noseZ < DIVE_NOSE_Z) {
+      if (!crash.diveSince) crash.diveSince = now;
+      else if (now - crash.diveSince > DIVE_HOLD_MS) explode(now);
+    } else crash.diveSince = 0;
+  } else if (now - crash.at > 2500 && upZ > 0.87) {
+    rebuild(); // otra vez horizontal (menos de ~30° de inclinación): se reconstruye
+  }
+}
+function explode(now) {
+  crash.state = 'crashed'; crash.at = now; crash.count++; crash.diveSince = 0;
+  $('#crash').hidden = false;
+  boom();
+  plane3D?.explode();
+}
+function rebuild() {
+  crash.state = 'ok'; crash.diveSince = 0;
+  $('#crash').hidden = true;
+  plane3D?.rebuild();
+}
+
+// ============================================================================
+// Avión 3D (three.js)
+// ============================================================================
+let plane3D = null;
+async function init3D() {
+  let THREE;
+  try { THREE = await import('three'); } catch {
+    $('#plane-fallback').hidden = false; $('#axes-legend').hidden = true; return;
+  }
+  const wrap = $('#plane-wrap'), canvas = $('#plane');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
+  const camBase = new THREE.Vector3(4.8, 3.0, 6.6), camLook = new THREE.Vector3(0, -0.3, 0);
+  camera.position.copy(camBase); camera.lookAt(camLook);
+  scene.add(new THREE.HemisphereLight(0xdfeaff, 0x1c1c1c, 1.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(4, 9, 6); scene.add(sun);
+  const FLOOR = -1.7;
+  const grid = new THREE.GridHelper(18, 36, 0x474747, 0x2a2a2a);
+  grid.position.y = FLOOR; scene.add(grid);
+
+  // "world" pasa de ejes del avión (X adelante, Y izquierda, Z arriba)
+  // a los de three.js (Y arriba, la cámara mira hacia −Z)
+  const world = new THREE.Group();
+  world.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0)));
+  scene.add(world);
+  const body = new THREE.Group();
+  world.add(body);
+
+  const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.25, ...o });
+  const piel = mat(0xdfe5ec), ala = mat(0xb9c3ce), vidrio = mat(0x1d2a38, { roughness: 0.15, metalness: 0.7 });
+  const parts = []; // piezas sueltas: salen volando al explotar
+  const part = (geo, m, x = 0, y = 0, z = 0) => {
+    const me = geo.isObject3D ? geo : new THREE.Mesh(geo, m);
+    me.position.set(x, y, z); body.add(me); parts.push(me); return me;
+  };
+
+  // El avión se arma en ejes del avión: nariz hacia +X, ala izquierda hacia +Y, arriba +Z
+  const fus = new THREE.CylinderGeometry(0.27, 0.11, 3.0, 32); fus.rotateZ(-Math.PI / 2); part(fus, piel);
+  const nose = new THREE.ConeGeometry(0.27, 0.6, 32); nose.rotateZ(-Math.PI / 2); part(nose, piel, 1.8);
+  part(new THREE.SphereGeometry(1, 24, 16), vidrio, 0.72, 0, 0.2).scale.set(0.5, 0.17, 0.16);
+  part(new THREE.BoxGeometry(0.85, 2.2, 0.06), ala, 0.15, 1.1, -0.04);   // ala izquierda
+  part(new THREE.BoxGeometry(0.85, 2.2, 0.06), ala, 0.15, -1.1, -0.04);  // ala derecha
+  part(new THREE.BoxGeometry(0.5, 0.85, 0.05), ala, -1.32, 0.425, 0.02); // estabilizador
+  part(new THREE.BoxGeometry(0.5, 0.85, 0.05), ala, -1.32, -0.425, 0.02);
+  part(new THREE.BoxGeometry(0.6, 0.05, 0.75), ala, -1.3, 0, 0.4);       // deriva
+  // Hélice
+  const prop = part(new THREE.Group(), null, 2.13, 0, 0);
+  prop.add(new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.25, 0.1), mat(0x2a2a2a)));
+  const hub = new THREE.ConeGeometry(0.08, 0.18, 16); hub.rotateZ(-Math.PI / 2);
+  const hubM = new THREE.Mesh(hub, mat(0x9aa5b1)); hubM.position.x = 0.06; prop.add(hubM);
+
+  // Balizas en las puntas de las alas: izquierda (GPIO15) roja, derecha (GPIO16) verde
+  const glowTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const beacon = (color, y) => {
+    const m = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.2, roughness: 0.3 });
+    const bulb = part(new THREE.SphereGeometry(0.075, 14, 10), m, 0.15, y, -0.04);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true,
+      blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
+    glow.scale.set(1.1, 1.1, 1); bulb.add(glow);
+    const light = new THREE.PointLight(color, 0, 4); bulb.add(light);
+    return (on) => { m.emissiveIntensity = on ? 3 : 0.2; glow.material.opacity = on ? 0.95 : 0; light.intensity = on ? 3 : 0; };
+  };
+  const beaconL = beacon(0xff3b3b, 2.22), beaconR = beacon(0x2bd94a, -2.22);
+
+  // Tren de aterrizaje: cada pata gira desde su bisagra para guardarse
+  const metal = mat(0x8c96a0), goma = mat(0x1a1a1a, { roughness: 0.9, metalness: 0 });
+  const leg = (x, y, z, len, wheelR) => {
+    const pivot = part(new THREE.Group(), null, x, y, z);
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, len, 10), metal);
+    strut.rotation.x = Math.PI / 2; strut.position.z = -len / 2; pivot.add(strut);
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, 0.08, 20), goma); // eje lateral
+    wheel.position.z = -len; pivot.add(wheel);
+    return pivot;
+  };
+  const gearN = leg(1.05, 0, -0.2, 0.5, 0.08);     // rueda de nariz: se guarda hacia atrás
+  const gearL = leg(0.05, 0.65, -0.08, 0.6, 0.11); // principales: se guardan hacia el centro
+  const gearR = leg(0.05, -0.65, -0.08, 0.6, 0.11);
+  const setGear = (pos) => {
+    const f = (1 - pos) * Math.PI / 2;
+    gearN.rotation.set(0, f, 0);
+    gearL.rotation.set(-f, 0, 0);
+    gearR.rotation.set(f, 0, 0);
+    gearN.visible = gearL.visible = gearR.visible = pos > 0.02;
+  };
+
+  // Flechas de los ejes del SENSOR (mismos colores que los gráficos), según el montaje
+  const axesG = new THREE.Group(); body.add(axesG);
+  const setAxes = (M) => {
+    axesG.clear();
+    for (let i = 0; i < 3; i++) {
+      const dir = new THREE.Vector3(M[0][i], M[1][i], M[2][i]).normalize(); // columna i = eje i del sensor
+      axesG.add(new THREE.ArrowHelper(dir, new THREE.Vector3(), 2.5, new THREE.Color(AXIS_COLORS[i]), 0.22, 0.12));
+    }
+  };
+  setAxes(mount.M);
+  const chk = $('#chk-axes');
+  const syncAxes = () => { axesG.visible = chk.checked && crash.state === 'ok'; $('#axes-legend').hidden = !chk.checked; };
+  chk.addEventListener('change', syncAxes); syncAxes();
+
+  // Posición original de cada pieza, para rearmar el avión
+  const home = parts.map((p) => ({ p, pos: p.position.clone(), quat: p.quaternion.clone(), scale: p.scale.clone() }));
+
+  // ---- Efectos de la explosión ----
+  const fx = new THREE.Group(); scene.add(fx);
+  const flash = new THREE.PointLight(0xff8a30, 0, 30); fx.add(flash);
+  const fire = [], smoke = [];
+  for (let i = 0; i < 7; i++) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 12), new THREE.MeshBasicMaterial({
+      color: 0xffc04d, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    m.userData.off = new THREE.Vector3((Math.random() - 0.5) * 1.2, (Math.random() - 0.3) * 0.8, (Math.random() - 0.5) * 1.2);
+    m.userData.k = 0.6 + Math.random() * 0.8;
+    m.visible = false; fx.add(m); fire.push(m);
+  }
+  for (let i = 0; i < 9; i++) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, 14, 10), new THREE.MeshBasicMaterial({
+      color: 0x3b3b3b, transparent: true, opacity: 0, depthWrite: false }));
+    m.userData.off = new THREE.Vector3((Math.random() - 0.5) * 1.6, Math.random() * 0.6, (Math.random() - 0.5) * 1.6);
+    m.userData.k = 0.7 + Math.random() * 0.7;
+    m.visible = false; fx.add(m); smoke.push(m);
+  }
+  const NSP = 260;
+  const spPos = new Float32Array(NSP * 3), spVel = new Float32Array(NSP * 3);
+  const spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
+  const spMat = new THREE.PointsMaterial({ color: 0xffb347, size: 0.09, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false });
+  const sparks = new THREE.Points(spGeo, spMat); sparks.visible = false; sparks.frustumCulled = false; fx.add(sparks);
+
+  const debris = []; // { p, v, w }
+  let fxAge = -1, popAge = -1;
+  const rnd = (a) => (Math.random() * 2 - 1) * a;
+
+  function explode() {
+    debris.length = 0;
+    for (const h of home) {
+      scene.attach(h.p); // la pieza sigue donde estaba, pero ahora suelta en la escena
+      const out = h.p.position.clone();
+      if (out.lengthSq() < 1e-4) out.set(rnd(1), 0.5, rnd(1));
+      out.normalize();
+      debris.push({ p: h.p,
+        v: out.multiplyScalar(2 + Math.random() * 3).add(new THREE.Vector3(rnd(1), 2 + Math.random() * 3, rnd(1))),
+        w: new THREE.Vector3(rnd(7), rnd(7), rnd(7)) });
+    }
+    for (let i = 0; i < NSP; i++) {
+      spPos[i * 3] = spPos[i * 3 + 1] = spPos[i * 3 + 2] = 0;
+      const v = new THREE.Vector3(rnd(1), rnd(1), rnd(1)).normalize().multiplyScalar(3 + Math.random() * 6);
+      spVel[i * 3] = v.x; spVel[i * 3 + 1] = v.y + 2; spVel[i * 3 + 2] = v.z;
+    }
+    fire.forEach((m) => (m.visible = true)); smoke.forEach((m) => (m.visible = true)); sparks.visible = true;
+    fxAge = 0; popAge = -1;
+    beaconL(false); beaconR(false);
+    syncAxes();
+  }
+
+  function rebuild() {
+    debris.length = 0;
+    for (const h of home) {
+      body.add(h.p);
+      h.p.position.copy(h.pos); h.p.quaternion.copy(h.quat); h.p.scale.copy(h.scale);
+    }
+    fire.forEach((m) => (m.visible = false)); smoke.forEach((m) => (m.visible = false));
+    sparks.visible = false; flash.intensity = 0; fxAge = -1;
+    camera.position.copy(camBase); camera.lookAt(camLook);
+    popAge = 0;
+    syncAxes();
+  }
+
+  function stepFx(dt) {
+    for (const d of debris) {
+      d.v.y -= 6 * dt; // gravedad
+      d.p.position.addScaledVector(d.v, dt);
+      d.p.rotation.x += d.w.x * dt; d.p.rotation.y += d.w.y * dt; d.p.rotation.z += d.w.z * dt;
+      if (d.p.position.y < FLOOR + 0.06) { // rebote contra el piso
+        d.p.position.y = FLOOR + 0.06;
+        d.v.y = Math.abs(d.v.y) * 0.3; d.v.x *= 0.6; d.v.z *= 0.6; d.w.multiplyScalar(0.6);
+      }
+    }
+    if (fxAge < 0) return;
+    fxAge += dt;
+    const a = fxAge;
+    flash.intensity = 80 * Math.exp(-a * 7);
+    const fT = 1.2;
+    for (const m of fire) {
+      const k = clamp(a / fT, 0, 1);
+      m.position.copy(m.userData.off).multiplyScalar(0.4 + k);
+      m.scale.setScalar((0.3 + 2.4 * (1 - Math.pow(1 - k, 3))) * m.userData.k);
+      m.material.opacity = 0.9 * (1 - k);
+      m.material.color.setHSL(0.12 - 0.11 * k, 1, 0.6 - 0.25 * k);
+    }
+    for (const m of smoke) {
+      const k = clamp((a - 0.15) / 3.5, 0, 1);
+      m.position.copy(m.userData.off).add(new THREE.Vector3(0, 1.4 * k, 0));
+      m.scale.setScalar((0.4 + 2.6 * k) * m.userData.k);
+      m.material.opacity = k <= 0 ? 0 : 0.55 * (1 - k);
+    }
+    for (let i = 0; i < NSP; i++) {
+      spVel[i * 3 + 1] -= 6 * dt;
+      spPos[i * 3] += spVel[i * 3] * dt; spPos[i * 3 + 1] += spVel[i * 3 + 1] * dt; spPos[i * 3 + 2] += spVel[i * 3 + 2] * dt;
+    }
+    spGeo.attributes.position.needsUpdate = true;
+    spMat.opacity = clamp(1 - a / 1.6, 0, 1);
+    // Sacudón de cámara
+    camera.position.copy(camBase);
+    if (!reduceMotion && a < 0.8) {
+      const s = 0.35 * Math.exp(-a * 5);
+      camera.position.add(new THREE.Vector3(rnd(s), rnd(s), rnd(s)));
+    }
+    camera.lookAt(camLook);
+    if (a > 4) { fire.forEach((m) => (m.visible = false)); smoke.forEach((m) => (m.visible = false)); sparks.visible = false; fxAge = -1; }
+  }
+
+  const resize = () => {
+    const w = wrap.clientWidth, h = wrap.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  };
+  new ResizeObserver(resize).observe(wrap);
+  resize();
+
+  plane3D = {
+    explode, rebuild, setAxes,
+    render(dt) {
+      const ok = crash.state === 'ok';
+      const q = S.qView;
+      body.quaternion.set(q[1], q[2], q[3], q[0]);
+      if (ok) {
+        setGear(gear.pos);
+        beaconL(!!(S.beacons & 1)); beaconR(!!(S.beacons & 2));
+        if (!reduceMotion && S.source !== 'off') prop.rotation.x += 25 * dt;
+      }
+      if (popAge >= 0) { // el avión "aparece" rebotando un poco
+        popAge += dt;
+        const k = clamp(popAge / 0.5, 0, 1), c = 1.70158;
+        body.scale.setScalar(Math.max(0.01, 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2)));
+        if (k >= 1) { body.scale.setScalar(1); popAge = -1; }
+      }
+      stepFx(dt);
+      renderer.render(scene, camera);
+    },
+  };
+  if (crash.state !== 'ok') explode();
+}
+init3D();
+
+// ============================================================================
+// Montaje: selector y calibración en 2 pasos
+// ============================================================================
+function setMount(mode, M) {
+  mount.mode = mode; mount.M = M;
+  store.set('montaje', mount);
+  $('#opt-cal').hidden = mode !== 'cal';
+  $('#sel-mount').value = mode;
+  S.zeroInv = [1, 0, 0, 0];
+  S.initialized = false; // el filtro arranca de nuevo con los ejes nuevos
+  plane3D?.setAxes(M);
+}
+$('#opt-cal').hidden = mount.mode !== 'cal';
+$('#sel-mount').value = mount.mode;
+$('#sel-mount').addEventListener('change', (e) => {
+  const v = e.target.value;
+  if (MOUNTS[v]) setMount(v, MOUNTS[v]);
+});
+
+function collectAccel(ms) {
+  return new Promise((resolve) => {
+    cal.buf = []; cal.collecting = true;
+    setTimeout(() => {
+      cal.collecting = false;
+      const n = cal.buf.length;
+      if (n < 5) return resolve(null);
+      const m = [0, 0, 0];
+      for (const a of cal.buf) for (let i = 0; i < 3; i++) m[i] += a[i] / n;
+      resolve(norm3(m));
+    }, ms);
+  });
+}
+function wizard(title, text, goLabel = 'Medir') {
+  $('#wz-title').textContent = title;
+  $('#wz-text').textContent = text;
+  $('#wz-go').textContent = goLabel;
+  $('#wz-go').disabled = false;
+  $('#wizard').hidden = false;
+}
+function wizardClose() { $('#wizard').hidden = true; cal.step = 0; cal.collecting = false; }
+const STEP1 = 'Apoyá la protoboard plana sobre la mesa y no la muevas. Después tocá Medir.';
+const STEP2 = 'Levantá el lado del cable USB (va a ser la nariz del avión) unos 30° a 45°, sin inclinarla de costado, y mantenela quieta. Después tocá Medir.';
+$('#btn-cal').addEventListener('click', () => {
+  if (S.source !== 'serial') { toast('Conectá la placa para calibrar los ejes.', 'info'); return; }
+  cal.step = 1;
+  wizard('Calibrar ejes · paso 1 de 2', STEP1);
+});
+$('#wz-cancel').addEventListener('click', wizardClose);
+$('#wz-go').addEventListener('click', async () => {
+  $('#wz-go').disabled = true;
+  $('#wz-text').textContent = 'Midiendo… no muevas la placa.';
+  const g = await collectAccel(700);
+  if (!cal.step) return; // se canceló mientras medía
+  if (!g) { wizard(`Calibrar ejes · paso ${cal.step} de 2`, 'No llegaron datos de la placa. Revisá que esté conectada y volvé a medir.'); return; }
+  if (cal.step === 1) {
+    cal.g1 = g; // "arriba" visto desde el sensor
+    cal.step = 2;
+    wizard('Calibrar ejes · paso 2 de 2', STEP2);
+    return;
+  }
+  const c = clamp(dot3(cal.g1, g), -1, 1), ang = Math.acos(c) / DEG;
+  if (ang < 12) {
+    wizard('Calibrar ejes · paso 2 de 2', `Se inclinó solo ${ang.toFixed(0)}°. Levantá más el lado del cable (30° a 45°) y volvé a medir.`);
+    return;
+  }
+  // Al levantar la nariz, la gravedad medida se corre hacia la nariz: esa es la dirección de X
+  const up = cal.g1;
+  const noseDir = norm3(g.map((v, i) => v - c * up[i]));
+  const left = cross3(up, noseDir);
+  setMount('cal', [noseDir, left, up]);
+  wizardClose();
+  toast('Listo: ejes calibrados. Quedan guardados para la próxima vez.', 'info');
+});
+
+// ============================================================================
+// Botones
+// ============================================================================
+$('#btn-connect').addEventListener('click', connect);
+$('#btn-disconnect').addEventListener('click', disconnect);
+$('#btn-demo').addEventListener('click', () => (S.source === 'demo' ? stopDemo() : startDemo()));
+$('#btn-zero').addEventListener('click', () => {
+  S.zeroInv = qconj(filter.q);
+  toast('Listo: la posición actual quedó como horizontal y rumbo 0°.', 'info');
+});
+$('#btn-peak').addEventListener('click', () => (S.gPeak = S.gMag));
+$('#btn-gear').addEventListener('click', async () => {
+  if (S.source === 'serial') await send('T'); // la placa cambia el tren y prende/apaga el LED
+  else gear.target = !gear.target;
+});
+const syncSound = () => {
+  const b = $('#btn-sound');
+  b.textContent = soundOn ? '🔊' : '🔇';
+  b.setAttribute('aria-pressed', String(soundOn));
+};
+$('#btn-sound').addEventListener('click', () => {
+  soundOn = !soundOn; store.set('sonido', soundOn); syncSound();
+  if (!soundOn) gearMotorStop();
+});
+syncSound();
+$('#btn-pause').addEventListener('click', (e) => {
+  S.paused = !S.paused;
+  S.pausedAt = RB.count ? RB.t[(RB.head - 1 + N) % N] : 0;
+  e.currentTarget.setAttribute('aria-pressed', String(S.paused));
+  e.currentTarget.textContent = S.paused ? 'Reanudar gráficos' : 'Pausar gráficos';
+});
+$('#btn-rec').addEventListener('click', (e) => {
+  const b = e.currentTarget;
+  if (!S.rec) {
+    S.rec = true; S.rows = []; S.recStart = S.last ? S.last.t : 0;
+    b.setAttribute('aria-pressed', 'true');
+    return;
+  }
+  S.rec = false;
+  b.setAttribute('aria-pressed', 'false');
+  b.textContent = '● Grabar CSV';
+  if (!S.rows.length) { toast('No se grabaron datos: conectá la placa o usá el modo demo.', 'info'); return; }
+  const head = 'tiempo_s,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,temp_c,pitch_deg,roll_deg,rumbo_deg,tren';
+  const blob = new Blob([head + '\n' + S.rows.join('\n') + '\n'], { type: 'text/csv' });
+  const a = document.createElement('a');
+  const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+  a.download = `minilab-mpu6050_${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}.csv`;
+  a.href = URL.createObjectURL(blob);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+$('#send-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const inp = $('#send-input');
+  if (!port) { toast('Primero conectá la placa.', 'info'); return; }
+  await send(inp.value + '\n');
+  logLine('> ' + inp.value, 'info');
+  inp.value = '';
+});
+
+// ============================================================================
+// Lazo de dibujo
+// ============================================================================
+let lastText = 0;
+function badges(el, list) {
+  const html = list.map(([cls, icon, text]) => `<span class="badge ${cls}"><span aria-hidden="true">${icon}</span>${text}</span>`).join('');
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+const GEAR_TIME_S = 1.4; // lo que tarda el tren en bajar o subir (en pantalla)
+
+function frame(now) {
+  const dt = S.lastFrame ? Math.min(0.1, (now - S.lastFrame) / 1000) : 0.016;
+  S.lastFrame = now;
+  // Interpolación: lo que se dibuja se acerca suave a la última orientación medida.
+  // Con 50 lecturas/s casi no se nota (~30 ms); con 1 lectura/s evita los saltos.
+  const tau = clamp(S.interval * 0.6, 0.03, 0.6);
+  S.qView = slerp(S.qView, S.qd, 1 - Math.exp(-dt / tau));
+  const ev = eulerFromQ(S.qView);
+  S.pitch = -ev.pitch / DEG;
+  S.roll = ev.roll / DEG;
+  S.heading = ((-ev.yaw / DEG) % 360 + 360) % 360;
+
+  // Tren: arranca el motor cuando cambia la orden y suena la traba al llegar a tope
+  if (gear.target !== gear.lastTarget) {
+    gear.lastTarget = gear.target;
+    gearMotorStart(gear.target, (gear.target ? 1 - gear.pos : gear.pos) * GEAR_TIME_S);
+  }
+  const prevGearPos = gear.pos;
+  gear.pos = clamp(gear.pos + (gear.target ? 1 : -1) * dt / GEAR_TIME_S, 0, 1);
+  if ((gear.pos === 1 && prevGearPos < 1) || (gear.pos === 0 && prevGearPos > 0)) gearLock();
+  updateCrash(now);
+
+  drawHorizon();
+  drawBubble();
+  drawTemp();
+  drawTempSpark();
+  drawGmeter();
+  drawCompass();
+  drawChart('chart-acc', RB.a, 'g', 2, 2);
+  drawChart('chart-gyr', RB.g, '°/s', 1, 0);
+  plane3D?.render(dt);
+
+  // Textos: 10 veces por segundo alcanza
+  if (now - lastText > 100) {
+    lastText = now;
+    const s = S.last;
+    $('#o-pitch').textContent = fmt(S.pitch, 1) + '°';
+    $('#o-roll').textContent = fmt(S.roll, 1) + '°';
+    $('#o-yaw').textContent = String(Math.round(S.heading) % 360).padStart(3, '0') + '°';
+    $('#b-pitch').textContent = fmt(S.pitch, 1) + '°';
+    $('#b-roll').textContent = fmt(S.roll, 1) + '°';
+    const level = s && Math.abs(S.pitch) < 1 && Math.abs(S.roll) < 1;
+    badges($('#b-badges'), !s ? [] : level ? [['good', '✓', 'Nivelado']] : [['muted', '↔', Math.hypot(S.pitch, S.roll).toFixed(1) + '°']]);
+    const g = [];
+    if (now < S.freefallUntil) g.push(['warning', '⬇', 'Caída libre']);
+    if (now < S.shockUntil) g.push(['critical', '⚡', 'Golpe ' + S.shockVal.toFixed(1) + ' g']);
+    if (S.freefalls) g.push(['muted', '#', `Caídas: ${S.freefalls}`]);
+    badges($('#g-badges'), g);
+
+    const gs = gear.pos >= 0.999 ? 'down' : gear.pos <= 0.001 ? 'up' : 'transit';
+    $('#gear-ind').dataset.state = gs;
+    $('#gear-text').textContent = gs === 'down' ? 'Tren abajo' : gs === 'up' ? 'Tren arriba' : (gear.target ? 'Bajando tren…' : 'Subiendo tren…');
+    $('#btn-gear').textContent = gear.target ? 'Subir tren' : 'Bajar tren';
+    $('#bl-l').classList.toggle('on', !!(S.beacons & 1));
+    $('#bl-r').classList.toggle('on', !!(S.beacons & 2));
+    $('#v-crash').textContent = crash.count;
+
+    if (s) {
+      $('#v-ax').textContent = fmt(s.ax, 2);
+      $('#v-ay').textContent = fmt(s.ay, 2);
+      $('#v-az').textContent = fmt(s.az, 2);
+      $('#v-gx').textContent = fmt(s.gx, 1);
+      $('#v-gy').textContent = fmt(s.gy, 1);
+      $('#v-gz').textContent = fmt(s.gz, 1);
+      $('#v-g').textContent = S.gMag.toFixed(3) + ' g';
+      $('#v-t').textContent = s.temp.toFixed(2) + ' °C';
+      $('#t-min').textContent = S.tMin.toFixed(1) + ' °C';
+      $('#t-max').textContent = S.tMax.toFixed(1) + ' °C';
+    }
+    $('#rate').textContent = S.source === 'off' ? '— Hz' : S.rate + ' Hz';
+    if (S.source === 'serial') {
+      if (now - S.lastErrorAt < 1500) setStatus('error', 'Conectado · el sensor no responde (ver consola)');
+      else setStatus('serial', `Conectado · ${S.rate} lecturas/s`);
+    }
+    if (S.rec) $('#btn-rec').textContent = `■ Detener y descargar (${S.rows.length})`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+updateButtons();
+
+// Para curiosear desde la consola de Chrome (F12): panel.S tiene el estado,
+// panel.processLine('D,...') simula una línea que llega de la placa
+window.panel = { S, gear, crash, mount, processLine, gyroCal,
+  audio: () => ({ ctx: actx?.state ?? 'sin crear', motor: !!gearMotor }) };
+</script>
+</body>
+</html>
