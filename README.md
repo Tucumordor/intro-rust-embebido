@@ -7,5 +7,9 @@ Para la actividad se utilizó [**Mini Lab**](https://invap.github.io/mini-lab/in
 En este proyecto, se utilizó una placa Raspberry Pi Pico 2 (RP2350) junto con un módulo MPU6050 para medir los movimientos de un avión y visualizarlos en tiempo real a través de un panel de instrumentos en pantalla.
 
 ![INVAP](/images/invap.jpeg)
+
 ![OXIDAR.ORG](/images/oxidar.jpeg)
+
 ![PANEL](/images/panel.png)
+
+https://github.com/user-attachments/assets/084d92b0-8f42-466f-9ce0-aed349c8d293
